@@ -11,4 +11,5 @@ ignore = ["S104"]  # binding 0.0.0.0 is intended inside a container
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["."]
 addopts = "--cov=app --cov-report=term-missing --cov-fail-under=80"
