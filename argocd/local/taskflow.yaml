@@ -1,12 +1,9 @@
-# ArgoCD watches the Helm chart in this repo. When the CD workflow commits a new
-# image tag to helm/taskflow/values.yaml, ArgoCD syncs it to the cluster.
+# Local (kind) variant: default chart values, in-memory store, single replica.
 apiVersion: argoproj.io/v1alpha1
 kind: Application
 metadata:
   name: taskflow
   namespace: argocd
-  finalizers:
-    - resources-finalizer.argocd.argoproj.io
 spec:
   project: default
   source:
@@ -15,6 +12,12 @@ spec:
     path: helm/taskflow
     helm:
       releaseName: taskflow
+      valuesObject:
+        replicaCount: 1
+        autoscaling:
+          enabled: false
+        podDisruptionBudget:
+          enabled: false
   destination:
     server: https://kubernetes.default.svc
     namespace: taskflow
@@ -24,9 +27,3 @@ spec:
       selfHeal: true
     syncOptions:
       - CreateNamespace=true
-    retry:
-      limit: 5
-      backoff:
-        duration: 10s
-        factor: 2
-        maxDuration: 3m

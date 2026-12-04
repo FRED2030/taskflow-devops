@@ -10,27 +10,59 @@ on:
 permissions:
   contents: read
 
-defaults:
-  run:
-    working-directory: terraform
+env:
+  TF_VERSION: "1.17.2"
 
 jobs:
   validate:
-    name: fmt, validate, tflint, checkov
+    name: Validate (${{ matrix.dir }})
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        dir: [terraform, terraform/bootstrap]
+    defaults:
+      run:
+        working-directory: ${{ matrix.dir }}
     steps:
       - uses: actions/checkout@v5
-      - uses: hashicorp/setup-terraform@v3
+      - uses: hashicorp/setup-terraform@v4
         with:
-          terraform_version: "1.12.1"
+          terraform_version: ${{ env.TF_VERSION }}
       - run: terraform fmt -check -recursive
-      - run: terraform init -backend=false
+      - run: terraform init -backend=false -input=false
       - run: terraform validate
-      - uses: terraform-linters/setup-tflint@v4
+      - uses: terraform-linters/setup-tflint@v6
       - run: tflint --init && tflint
       - name: Checkov security scan
         uses: bridgecrewio/checkov-action@v12
         with:
-          directory: terraform
+          directory: ${{ matrix.dir }}
           framework: terraform
           soft_fail: true # report findings without blocking; tighten for prod
+
+  # Runs only once AWS is set up: needs repo variables AWS_PLAN_ROLE_ARN and TF_STATE_BUCKET
+  # (outputs of terraform/bootstrap). Authenticates with GitHub OIDC; no AWS keys stored.
+  plan:
+    name: Plan (dev)
+    needs: validate
+    if: vars.AWS_PLAN_ROLE_ARN != ''
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    defaults:
+      run:
+        working-directory: terraform
+    steps:
+      - uses: actions/checkout@v5
+      - uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ vars.AWS_PLAN_ROLE_ARN }}
+          aws-region: ap-northeast-1
+      - uses: hashicorp/setup-terraform@v4
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+      - run: terraform init -input=false -backend-config="bucket=${{ vars.TF_STATE_BUCKET }}"
+      - name: terraform plan (read-only, never applies)
+        run: terraform plan -input=false -lock=false -no-color

@@ -14,7 +14,7 @@ kubectl apply -n argocd --server-side \
   -f https://raw.githubusercontent.com/argoproj/argo-cd/stable/manifests/install.yaml
 kubectl -n argocd rollout status deploy/argocd-server --timeout=300s
 
-kubectl apply -f argocd/application.yaml
+kubectl apply -f argocd/local/taskflow.yaml
 
 echo
 echo "ArgoCD admin password:"

@@ -1,0 +1,43 @@
+# Prometheus Operator + Prometheus + Grafana. Synced first (wave 0) so the
+# ServiceMonitor / PrometheusRule CRDs exist before the app is deployed.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: monitoring
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "0"
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: default
+  source:
+    repoURL: https://prometheus-community.github.io/helm-charts
+    chart: kube-prometheus-stack
+    targetRevision: 94.5.0
+    helm:
+      releaseName: monitoring
+      valuesObject:
+        alertmanager:
+          enabled: false # keep the dev cluster small; alerts still show in Prometheus
+        prometheus:
+          prometheusSpec:
+            retention: 3d
+            # Pick up ServiceMonitors / rules from every namespace, not only this release
+            serviceMonitorSelectorNilUsesHelmValues: false
+            ruleSelectorNilUsesHelmValues: false
+            podMonitorSelectorNilUsesHelmValues: false
+        grafana:
+          sidecar:
+            dashboards:
+              searchNamespace: ALL
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: monitoring
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
+      - ServerSideApply=true # the CRDs are too large for client-side apply

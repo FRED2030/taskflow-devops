@@ -1,5 +1,6 @@
 region              = "ap-northeast-1"
 environment         = "dev"
-cluster_version     = "1.33"
-node_instance_types = ["t3.medium"]
+cluster_version     = "1.35"
+node_instance_types = ["t3.large", "t3a.large"]
 node_capacity_type  = "SPOT"
+db_instance_class   = "db.t4g.micro"

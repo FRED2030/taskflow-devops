@@ -51,6 +51,11 @@ spec:
             - name: {{ $k }}
               value: {{ $v | quote }}
             {{- end }}
+          {{- if .Values.database.externalSecret.enabled }}
+          envFrom:
+            - secretRef:
+                name: {{ include "taskflow.fullname" . }}-db
+          {{- end }}
           livenessProbe:
             httpGet:
               path: /health

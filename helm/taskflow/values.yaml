@@ -1,3 +1,6 @@
+# Defaults work on any cluster (e.g. kind): in-memory store, no ingress, no operators.
+# values-eks.yaml layers the AWS setup on top (ALB, RDS via External Secrets, monitoring).
+
 replicaCount: 2
 
 image:
@@ -18,8 +21,9 @@ service:
 ingress:
   enabled: false
   className: nginx
-  host: taskflow.example.com
+  host: "" # empty = match any host (e.g. the ALB's DNS name)
   tls: false
+  annotations: {}
 
 resources:
   requests:
@@ -39,10 +43,22 @@ podDisruptionBudget:
   enabled: true
   minAvailable: 1
 
-# Requires the Prometheus Operator (kube-prometheus-stack)
+database:
+  # When enabled, DB_* env vars come from AWS Secrets Manager via External Secrets.
+  # When disabled, the app uses its in-memory store.
+  externalSecret:
+    enabled: false
+    region: ap-northeast-1
+    secretName: taskflow/dev/db
+
+# These three need the Prometheus Operator (kube-prometheus-stack)
 serviceMonitor:
   enabled: false
   interval: 15s
+prometheusRule:
+  enabled: false
+grafanaDashboard:
+  enabled: false
 
 env:
   LOG_LEVEL: INFO

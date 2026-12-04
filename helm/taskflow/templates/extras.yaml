@@ -51,6 +51,10 @@ metadata:
   name: {{ include "taskflow.fullname" . }}
   labels:
     {{- include "taskflow.labels" . | nindent 4 }}
+  {{- with .Values.ingress.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
 spec:
   ingressClassName: {{ .Values.ingress.className }}
   {{- if .Values.ingress.tls }}
@@ -59,7 +63,9 @@ spec:
       secretName: {{ include "taskflow.fullname" . }}-tls
   {{- end }}
   rules:
-    - host: {{ .Values.ingress.host | quote }}
+    - {{- if .Values.ingress.host }}
+      host: {{ .Values.ingress.host | quote }}
+      {{- end }}
       http:
         paths:
           - path: /

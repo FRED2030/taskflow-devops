@@ -14,6 +14,17 @@ jobs:
   test:
     name: Lint & test
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_DB: taskflow
+          POSTGRES_USER: taskflow
+          POSTGRES_PASSWORD: taskflow
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U taskflow"
+          --health-interval 5s --health-timeout 5s --health-retries 10
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
@@ -24,7 +35,10 @@ jobs:
       - run: pip install -r requirements-dev.txt
       - name: Ruff lint
         run: ruff check . && ruff format --check .
-      - name: Unit tests
+      - name: Unit tests (in-memory + PostgreSQL)
+        env:
+          DB_HOST: localhost
+          DB_PASSWORD: taskflow
         run: pytest
 
   helm:
@@ -32,13 +46,20 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
-      - uses: azure/setup-helm@v4
-      - run: helm lint helm/taskflow --set serviceMonitor.enabled=true --set ingress.enabled=true
-      - name: Validate rendered manifests (kubeconform)
+      - uses: azure/setup-helm@v5
+      - name: Helm lint (default and EKS values)
+        run: |
+          helm lint helm/taskflow
+          helm lint helm/taskflow -f helm/taskflow/values-eks.yaml
+      - name: Validate manifests (kubeconform, incl. CRDs)
         run: |
           curl -sSL https://github.com/yannh/kubeconform/releases/latest/download/kubeconform-linux-amd64.tar.gz | tar xz
-          helm template taskflow helm/taskflow --set ingress.enabled=true \
-            | ./kubeconform -strict -summary -ignore-missing-schemas
+          KC="./kubeconform -strict -summary -ignore-missing-schemas \
+            -schema-location default \
+            -schema-location https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json"
+          helm template taskflow helm/taskflow | $KC
+          helm template taskflow helm/taskflow -f helm/taskflow/values-eks.yaml | $KC
+          $KC argocd/
 
   build:
     name: Build, scan & push image
@@ -109,7 +130,7 @@ jobs:
       - name: Update Helm values with new tag
         run: |
           sed -i "s|^  tag: .*|  tag: ${{ needs.build.outputs.tag }}|" helm/taskflow/values.yaml
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git config user.name "FRED2030"
+          git config user.email "116782143+FRED2030@users.noreply.github.com"
           git commit -am "deploy: taskflow ${{ needs.build.outputs.tag }}" || echo "No change"
           git push

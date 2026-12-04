@@ -3,12 +3,12 @@
 import logging
 import os
 import time
-from threading import Lock
-from uuid import uuid4
+from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, HTTPException, Request, Response
 from prometheus_client import CONTENT_TYPE_LATEST, Counter, Histogram, generate_latest
-from pydantic import BaseModel, Field
+
+from app.store import Store, Task, TaskIn, create_store
 
 APP_VERSION = os.getenv("APP_VERSION", "dev")
 
@@ -21,20 +21,20 @@ log = logging.getLogger("taskflow")
 REQUESTS = Counter("http_requests_total", "Total HTTP requests", ["method", "path", "status"])
 LATENCY = Histogram("http_request_duration_seconds", "HTTP request latency", ["method", "path"])
 
-app = FastAPI(title="TaskFlow API", version=APP_VERSION)
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    app.state.store = create_store()
+    log.info("store=%s version=%s", type(app.state.store).__name__, APP_VERSION)
+    yield
+    app.state.store.close()
 
 
-class TaskIn(BaseModel):
-    title: str = Field(min_length=1, max_length=200)
-    done: bool = False
+app = FastAPI(title="TaskFlow API", version=APP_VERSION, lifespan=lifespan)
 
 
-class Task(TaskIn):
-    id: str
-
-
-_tasks: dict[str, Task] = {}
-_lock = Lock()
+def store() -> Store:
+    return app.state.store
 
 
 @app.middleware("http")
@@ -50,13 +50,18 @@ async def metrics_middleware(request: Request, call_next):
 
 @app.get("/health")
 def health():
-    """Liveness probe."""
+    """Liveness probe: the process is up. Does not check dependencies."""
     return {"status": "ok"}
 
 
 @app.get("/ready")
 def ready():
-    """Readiness probe."""
+    """Readiness probe: the database (if any) is reachable."""
+    try:
+        store().ping()
+    except Exception as exc:
+        log.warning("readiness check failed: %s", exc)
+        raise HTTPException(status_code=503, detail="Database unavailable") from exc
     return {"status": "ready", "version": APP_VERSION}
 
 
@@ -67,21 +72,19 @@ def metrics():
 
 @app.get("/api/tasks", response_model=list[Task])
 def list_tasks():
-    return list(_tasks.values())
+    return store().list()
 
 
 @app.post("/api/tasks", response_model=Task, status_code=201)
 def create_task(task: TaskIn):
-    new = Task(id=uuid4().hex, **task.model_dump())
-    with _lock:
-        _tasks[new.id] = new
+    new = store().create(task)
     log.info("task created id=%s", new.id)
     return new
 
 
 @app.get("/api/tasks/{task_id}", response_model=Task)
 def get_task(task_id: str):
-    task = _tasks.get(task_id)
+    task = store().get(task_id)
     if task is None:
         raise HTTPException(status_code=404, detail="Task not found")
     return task
@@ -89,17 +92,14 @@ def get_task(task_id: str):
 
 @app.put("/api/tasks/{task_id}", response_model=Task)
 def update_task(task_id: str, task: TaskIn):
-    with _lock:
-        if task_id not in _tasks:
-            raise HTTPException(status_code=404, detail="Task not found")
-        updated = Task(id=task_id, **task.model_dump())
-        _tasks[task_id] = updated
+    updated = store().update(task_id, task)
+    if updated is None:
+        raise HTTPException(status_code=404, detail="Task not found")
     return updated
 
 
 @app.delete("/api/tasks/{task_id}", status_code=204)
 def delete_task(task_id: str):
-    with _lock:
-        if _tasks.pop(task_id, None) is None:
-            raise HTTPException(status_code=404, detail="Task not found")
+    if not store().delete(task_id):
+        raise HTTPException(status_code=404, detail="Task not found")
     return Response(status_code=204)

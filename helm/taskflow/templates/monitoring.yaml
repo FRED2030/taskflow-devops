@@ -1,0 +1,50 @@
+{{- if .Values.prometheusRule.enabled }}
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: {{ include "taskflow.fullname" . }}
+  labels:
+    {{- include "taskflow.labels" . | nindent 4 }}
+spec:
+  groups:
+    - name: taskflow-slo
+      rules:
+        - alert: TaskflowHighErrorRate
+          expr: |
+            sum(rate(http_requests_total{job="{{ include "taskflow.fullname" . }}",status=~"5.."}[5m]))
+              / clamp_min(sum(rate(http_requests_total{job="{{ include "taskflow.fullname" . }}"}[5m])), 1e-9) > 0.05
+          for: 5m
+          labels:
+            severity: critical
+          annotations:
+            summary: TaskFlow 5xx error rate above 5% for 5 minutes
+        - alert: TaskflowHighLatencyP95
+          expr: |
+            histogram_quantile(0.95, sum by (le) (rate(http_request_duration_seconds_bucket{job="{{ include "taskflow.fullname" . }}"}[5m]))) > 0.5
+          for: 10m
+          labels:
+            severity: warning
+          annotations:
+            summary: TaskFlow p95 latency above 500ms
+        - alert: TaskflowDown
+          expr: absent(up{job="{{ include "taskflow.fullname" . }}"} == 1)
+          for: 2m
+          labels:
+            severity: critical
+          annotations:
+            summary: No healthy TaskFlow API targets
+---
+{{- end }}
+{{- if .Values.grafanaDashboard.enabled }}
+# Picked up automatically by the Grafana sidecar in kube-prometheus-stack
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "taskflow.fullname" . }}-dashboard
+  labels:
+    {{- include "taskflow.labels" . | nindent 4 }}
+    grafana_dashboard: "1"
+data:
+  taskflow.json: |-
+    {{- .Files.Get "dashboards/taskflow.json" | nindent 4 }}
+{{- end }}
